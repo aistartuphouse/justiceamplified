@@ -9,30 +9,30 @@ Every extracted fact, timeline entry, dispute element, and figure is linked dire
 ## Core Capabilities
 
 - **Evidence-First Intake & Preservation**
-  - Guided intake wizard (`src/components/intake/IntakeWizard.tsx`) supporting single files and full folder trees (preserving `relativePath`).
+  - Public 10-step guided case intake funnel (`src/components/start/StartIntakeFunnel.tsx`) and authenticated workspace intake wizard (`src/components/intake/IntakeWizard.tsx`) supporting single files and full folder trees (preserving `relativePath`).
   - SHA-256 content hashing and duplicate detection per matter (`src/lib/pipeline/ingest.ts`).
   - Untouched original files are archived locally under `DATA_DIR/originals/<matterId>/`, while AI processing reads isolated working copies in `DATA_DIR/working/<matterId>/`.
 - **Multi-Provider AI Document Pipeline**
   - Supports **Google Gemini** (`@google/genai`), **OpenAI** (`openai`), **Anthropic** (`@anthropic-ai/sdk`), or zero-key **deterministic** mode (`AI_PROVIDER=auto` in `src/lib/domain/runtime-config.ts`).
   - Handles PDFs, images, `.docx`, `.eml`, `.csv`, and plain-text documents (`src/lib/pipeline/extractor.ts`).
-  - Runs bounded-concurrency, retry-aware extraction (`src/lib/pipeline/ai-throttle.ts`), builds dispute elements, flags contradictions, generates client clarification questions, and detects whether the client is the plaintiff or defendant (`src/lib/pipeline/client-role.ts`).
+  - Runs bounded-concurrency, retry-aware extraction (`src/lib/pipeline/ai-throttle.ts`), builds dispute elements, flags contradictions, generates client clarification questions, assesses client role (`src/lib/pipeline/client-role.ts`) and opposing party details (`src/lib/pipeline/opposing-party.ts`), and recommends client next steps (`src/lib/pipeline/client-steps.ts`).
   - Preserves prior attorney review decisions across re-analysis runs (`src/lib/pipeline/rerun-safety.ts`).
-- **Attorney Verification Workspace & Source Viewer**
-  - Structured review of extracted facts, contradiction alerts, dispute elements, clarification Q&A, and pilot stage timings (`src/components/workspace/AttorneyWorkspace.tsx`).
+- **Attorney Verification Workspace, Deadlines & Source Viewer**
+  - Structured review of extracted facts, contradiction alerts, dispute elements, deadlines & calendar (`DeadlinesTab.tsx`, `DeadlineCalendarTab.tsx`), next legal steps (`NextLegalStepsTab.tsx`), opposing party & client role panels, matter Q&A chat (`MatterChatBox.tsx`), and pilot stage timings (`src/components/workspace/AttorneyWorkspace.tsx`).
   - Side-by-side document & page inspector (`src/components/workspace/SourceViewer.tsx`).
   - Redacts attorney-only strategy notes when matters are viewed or exported by client accounts (`redactMatterForUser`).
 - **Courtroom Binder & Intake Packet PDF Exports**
   - Generates downloadable **Intake Packet** (`?type=intake`) and **Courtroom / Small-Claims Binder** (`?type=binder`) PDFs (`src/lib/export/court-packets.ts`, `src/app/api/matters/[id]/export/route.ts`).
-- **Local Authentication & Matter Isolation**
+- **Local Authentication, Matter Isolation & Admin Oversight**
   - Salted `scrypt` password hashing, SHA-256 hashed HTTP-only session cookies, per-IP rate limiting (`auth_rate_limits`), temporary account lockouts after repeated failed logins, and security audit logging (`src/lib/auth/auth.ts`, `src/lib/auth/api-guard.ts`).
-  - Public self-registration (`/api/auth/register`) creates `client` accounts only; attorney and staff accounts are provisioned directly in the database (or seeded in non-production when `ENABLE_DEMO_USERS=true`).
+  - Public self-registration (`/api/auth/register`) creates `client` accounts only. An initial admin account can be bootstrapped once via `ADMIN_BOOTSTRAP_*` environment variables, and admins manage user accounts, roles, matter access, security logs, and pilot telemetry in `AdminView.tsx` (`/api/admin/users`, `/api/admin/access`). Non-production demo accounts can also be seeded when `ENABLE_DEMO_USERS=true`.
 
 ---
 
 ## Tech Stack
 
 - **Framework:** Next.js 16 (App Router, Turbopack), React 19, TypeScript
-- **Styling:** Tailwind CSS v4, Lucide icons
+- **Styling:** Tailwind CSS v4, Lucide icons (`lucide-react`)
 - **Database:** Local SQLite via Node.js built-in `node:sqlite` (`DatabaseSync`)
 - **Document & PDF Processing:** `pdfjs-dist`, `pdf-lib`, `mammoth`
 - **AI SDKs:** `@google/genai`, `openai`, `@anthropic-ai/sdk`
@@ -42,8 +42,36 @@ Every extracted fact, timeline entry, dispute element, and figure is linked dire
 
 ## Prerequisites
 
-- **Node.js 22.5+** (tested on Node.js 24; required for the built-in `node:sqlite` module)
-- **npm**
+- **Node.js 22.5+** (required for the built-in `node:sqlite` module; tested on Node.js 24 and 26)
+- **npm** (bundled with Node.js)
+- *(Optional, for E2E tests only)* **Playwright Chromium** browser binary
+
+### Installing Prerequisites
+
+1. **Install Node.js (which includes `npm`):**
+   - **Windows:** Download the LTS installer from [nodejs.org](https://nodejs.org/), or install via `winget`:
+     ```powershell
+     winget install OpenJS.NodeJS.LTS
+     ```
+   - **macOS:** Download the LTS installer from [nodejs.org](https://nodejs.org/), or install via Homebrew:
+     ```bash
+     brew install node
+     ```
+   - **Linux:** Install Node.js 22.5+ using [nvm](https://github.com/nvm-sh/nvm) or your distribution's package manager:
+     ```bash
+     nvm install --lts
+     ```
+
+2. **Verify your installation** in a new terminal:
+   ```bash
+   node -v   # Should print v22.5.0 or higher
+   npm -v
+   ```
+
+3. *(Optional)* **Install Playwright's Chromium browser** if you plan to run end-to-end tests (run this after `npm install` below):
+   ```bash
+   npx playwright install chromium
+   ```
 
 ---
 
@@ -53,21 +81,24 @@ Every extracted fact, timeline entry, dispute element, and figure is linked dire
    ```bash
    npm install
    ```
+   *(This also runs the `postinstall` script to copy `pdf.worker.min.mjs` into `public/`.)*
 
 2. **Configure environment variables:**
    Copy `.env.example` to `.env.local` (or `.env`) and customize as needed:
    ```bash
    cp .env.example .env.local
    ```
-   Out of the box, the app runs without any AI API keys in deterministic mode. To enable live AI scanning and analysis, add at least one provider key (`GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY`).
+   *(In PowerShell, `Copy-Item .env.example .env.local` also works.)*
+
+   Out of the box, the app runs without any AI API keys in deterministic mode. To enable live AI scanning and analysis, add at least one provider key (`GEMINI_API_KEY`, `OPENAI_API_KEY`, or `ANTHROPIC_API_KEY`). To bootstrap an initial administrator account on first launch, set `ADMIN_BOOTSTRAP_EMAIL` and `ADMIN_BOOTSTRAP_PASSWORD` (at least 12 characters).
 
 3. **Start the development server:**
    ```bash
    npm run dev
    ```
-   Open [http://localhost:3000](http://localhost:3000).
+   Open [http://localhost:3000](http://localhost:3000):
    - `/` — JusticeAmplified.com marketing landing page
-   - `/start` — 10-step guided case intake funnel (supports file uploads + real account creation/sign-in)
+   - `/start` — 10-step guided case intake funnel (supports file uploads and account creation/sign-in)
    - `/login` — Sign in or create a client account
    - `/portal` — Authenticated workspace (client dashboard, intake wizard, attorney verification workspace, source viewer, and admin oversight console; unauthenticated requests redirect to `/login`)
    - `/attorney` — Attorney Pro dashboard preview (with direct link to sign in / open live workspace)
@@ -77,7 +108,7 @@ Every extracted fact, timeline entry, dispute element, and figure is linked dire
 
 ## Environment Variables
 
-All configuration is read on the server (see `.env.example` and `src/lib/domain/runtime-config.ts`):
+All configuration is read on the server (see `.env.example`, `src/lib/domain/runtime-config.ts`, and `src/lib/auth/auth.ts`):
 
 | Variable | Default | Description |
 | --- | --- | --- |
@@ -87,6 +118,7 @@ All configuration is read on the server (see `.env.example` and `src/lib/domain/
 | `GEMINI_THINKING_LEVEL` | `medium` | `minimal` \| `low` \| `medium` \| `high` |
 | `OPENAI_API_KEY` | — | OpenAI API key |
 | `OPENAI_MODEL` | `gpt-4.1-mini` | OpenAI model ID |
+| `OPENAI_BASE_URL` | — | Optional custom OpenAI-compatible API base URL |
 | `OPENAI_REASONING_EFFORT` | — | Reasoning effort for reasoning models (`none` \| `minimal` \| `low` \| `medium` \| `high` \| `xhigh` \| `max`) |
 | `ANTHROPIC_API_KEY` | — | Anthropic API key |
 | `ANTHROPIC_MODEL` | `claude-opus-5-5` | Anthropic model ID |
@@ -102,6 +134,10 @@ All configuration is read on the server (see `.env.example` and `src/lib/domain/
 | `DATA_DIR` | `./data` | Local directory for SQLite DB and archived evidence files |
 | `JA_DB_PATH` | `<DATA_DIR>/justice-amplified.db` | Optional override for the SQLite database file path |
 | `ENABLE_DEMO_USERS` | `false` | Set to `true` outside `NODE_ENV=production` to allow seeding demo users |
+| `ADMIN_BOOTSTRAP_EMAIL` | — | Optional one-time admin bootstrap email (runs when zero admin accounts exist) |
+| `ADMIN_BOOTSTRAP_PASSWORD` | — | Password for the bootstrapped admin account (minimum 12 characters) |
+| `ADMIN_BOOTSTRAP_NAME` | `Platform Administrator` | Display name for the bootstrapped admin account |
+| `ADMIN_BOOTSTRAP_ORG` | — | Optional organization name for the bootstrapped admin account |
 
 ---
 
@@ -127,7 +163,7 @@ data/
 | `npm run start` | Start production server (`next start`) |
 | `npm run typecheck` | Run TypeScript type checking (`tsc --noEmit`) |
 | `npm test` | Run Vitest unit test suite (`vitest run`) |
-| `npm run test:e2e` | Run Playwright end-to-end tests (`playwright test`) against a built app and local mock AI server |
+| `npm run test:e2e` | Run Playwright end-to-end tests (`playwright test`) against a built app (`npm run build` first) and local mock AI server |
 
 ---
 
@@ -137,25 +173,36 @@ data/
 src/
 ├── app/
 │   ├── api/
+│   │   ├── admin/             # admin user management & matter access endpoints
 │   │   ├── auth/              # login, logout, register, me (profile/settings)
-│   │   ├── matters/           # matter CRUD, uploads, documents, facts, questions, contradictions, client-role, export
+│   │   ├── matters/           # matter CRUD, upload, documents, facts, questions, contradictions, deadlines, chat, next-steps, opposing-party, client-role, export
 │   │   ├── samples/           # sample matter generator endpoint
-│   │   └── security/          # attorney/staff security audit log endpoint
+│   │   └── security/          # attorney/staff/admin security audit log endpoint
+│   ├── admin/                 # admin console preview page
+│   ├── attorney/              # attorney dashboard preview page
 │   ├── login/                 # authentication page
-│   └── page.tsx               # authenticated workspace entry
+│   ├── portal/                # authenticated workspace entry
+│   ├── start/                 # 10-step public guided intake funnel
+│   └── page.tsx               # marketing landing page
 ├── components/
+│   ├── AppShell.tsx           # authenticated workspace shell & mode switcher
+│   ├── admin/                 # admin oversight, user management, security & telemetry views
 │   ├── auth/                  # sign-in & client registration UI
 │   ├── dashboard/             # case queue & triage dashboard
 │   ├── intake/                # file/folder upload & intake wizard
+│   ├── marketing/             # public landing page UI
 │   ├── metrics/               # pilot timing & trust metrics view
+│   ├── previews/              # public attorney & admin preview screens
 │   ├── settings/              # account profile, avatar & preference modal
-│   └── workspace/             # attorney review workspace, client role panel & source viewer
+│   ├── start/                 # 10-step public intake funnel UI
+│   └── workspace/             # attorney review workspace, deadlines, chat, client role, opposing party & source viewer
 └── lib/
     ├── auth/                  # session auth, scrypt hashing, rate limiting & API guards
     ├── domain/                # SQLite schema & queries, types, validation & runtime config
     ├── export/                # intake packet & courtroom binder PDF generation
     ├── pipeline/              # file ingestion, AI extraction, throttling, provenance & re-run safety
-    └── samples/               # sample contract-dispute cases
+    ├── samples/               # sample contract-dispute cases
+    └── errors.ts              # shared user-facing error helpers
 tests/
 ├── unit/                      # Vitest unit & integration tests
 └── e2e/                       # Playwright workflow specs & mock OpenAI server setup
